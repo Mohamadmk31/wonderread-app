@@ -25,9 +25,10 @@
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
 
-    <!-- Firebase SDK v8 -->
+    <!-- Firebase SDK v8 (App + Firestore + Auth) -->
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
 
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700;800&display=swap" rel="stylesheet">
     <style>
@@ -57,7 +58,6 @@
     <script type="text/babel">
         const { useState, useEffect } = React;
 
-        // دالة تنظيف المدخلات وتطهيرها ضد ثغرات XSS
         const sanitizeInput = (str) => {
             if (typeof str !== 'string') return '';
             return str
@@ -68,7 +68,6 @@
                 .replace(/'/g, "&#039;");
         };
 
-        // التحقق من سلامة الروابط
         const isValidUrl = (string) => {
             try {
                 const url = new URL(string);
@@ -79,6 +78,7 @@
         };
 
         let db = null;
+        let auth = null;
         try {
             const firebaseConfig = {
                 apiKey: "AIzaSyB5y-QiubQ6X-Cu0orHAT58S1uGpglnxbc",
@@ -88,34 +88,38 @@
             };
             if (window.firebase && !firebase.apps.length) {
                 firebase.initializeApp(firebaseConfig);
+            }
+            if (window.firebase) {
                 db = firebase.firestore();
-            } else if (window.firebase) {
-                db = firebase.firestore();
+                auth = firebase.auth();
             }
         } catch (e) {
             console.warn("تنبيه الاتصال السحابي:", e);
         }
 
         const DEFAULT_WALLET = "0x71c2b5e1974780447385012586f189f7831fbe61";
+        // البريد الافتراضي للمالك الأساسي (يمكنك إضافة إيميلات أخرى من لوحة الإدارة)
+        const OWNER_EMAIL = "mohamadmk31@gmail.com";
 
         const INITIAL_BOOKS = [
             {
                 id: "b1",
                 title: "سر الفخامة والريادة المالية",
                 author: "د. عبد الرحمن الفايز",
+                publisher: "دار الفكر العربي",
+                rights: "جميع الحقوق محفوظة للمؤلف",
                 description: "دليل عملي شامل لبناء الثروة وتطوير العقلية المالية الفاخرة وإدارة الأصول بكفاءة.",
                 category: "إدارة وأعمال",
                 cover_image: "https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&q=80&w=400",
                 pdf_url: "",
                 price: 15.00,
                 pages: 280,
-                rating: 4.8
+                rating: 5.0
             }
         ];
 
         const CATEGORIES = ["الكل", "إدارة وأعمال", "تاريخ", "تكنولوجيا", "تطوير ذات", "روايات"];
 
-        // ضغط وتصغير صورة الغلاف برمجياً
         const compressImage = (file, maxWidth = 420, quality = 0.7) => {
             return new Promise((resolve, reject) => {
                 const reader = new FileReader();
@@ -145,9 +149,18 @@
 
         function WonderReadApp() {
             const urlParams = new URLSearchParams(window.location.search);
-            const isAdminMode = urlParams.get('admin') === 'true' || urlParams.get('admin') === '1';
+            const urlAdminBypass = urlParams.get('admin') === 'true' || urlParams.get('admin') === '1';
 
             const [currentScreen, setCurrentScreen] = useState('home');
+            const [currentUser, setCurrentUser] = useState(null);
+            const [adminEmails, setAdminEmails] = useState([OWNER_EMAIL]);
+            const [newAdminEmailInput, setNewAdminEmailInput] = useState('');
+
+            // نموذج تسجيل الدخول بالبريد الإلكتروني
+            const [authEmail, setAuthEmail] = useState('');
+            const [authPassword, setAuthPassword] = useState('');
+            const [isRegisterMode, setIsRegisterMode] = useState(false);
+
             const [books, setBooks] = useState(() => {
                 try {
                     const saved = localStorage.getItem('wonderread_books');
@@ -157,21 +170,41 @@
                 }
             });
 
-            const [proposals, setProposals] = useState(() => {
+            // التعليقات والتقييمات
+            const [reviews, setReviews] = useState([]);
+            const [reviewAuthor, setReviewAuthor] = useState('');
+            const [reviewRating, setReviewRating] = useState(5);
+            const [reviewComment, setReviewComment] = useState('');
+
+            // الإحصائيات والزوار المتواجدون الآن
+            const [onlineUsersCount, setOnlineUsersCount] = useState(1);
+            const [totalVisits, setTotalVisits] = useState(1);
+
+            const [settings, setSettings] = useState(() => {
                 try {
-                    const saved = localStorage.getItem('wonderread_proposals');
-                    return saved ? JSON.parse(saved) : [];
+                    const saved = localStorage.getItem('wonderread_settings');
+                    return saved ? JSON.parse(saved) : {
+                        walletAddress: DEFAULT_WALLET,
+                        egyptPhone: '',
+                        egpRate: 50,
+                        shamCashId: '',
+                        contactPhone1: '',
+                        contactPhone2: ''
+                    };
                 } catch (e) {
-                    return [];
+                    return {
+                        walletAddress: DEFAULT_WALLET,
+                        egyptPhone: '',
+                        egpRate: 50,
+                        shamCashId: '',
+                        contactPhone1: '',
+                        contactPhone2: ''
+                    };
                 }
             });
 
-            // عنوان المحفظة القابل للتعديل
-            const [walletAddress, setWalletAddress] = useState(() => {
-                return localStorage.getItem('wonderread_wallet') || DEFAULT_WALLET;
-            });
-            const [walletInput, setWalletInput] = useState(walletAddress);
-
+            const [settingsForm, setSettingsForm] = useState(settings);
+            const [payments, setPayments] = useState([]);
             const [isCloudActive, setIsCloudActive] = useState(false);
             const [selectedBook, setSelectedBook] = useState(null);
             const [searchQuery, setSearchQuery] = useState('');
@@ -179,41 +212,116 @@
             const [readerBook, setReaderBook] = useState(null);
             const [isNightMode, setIsNightMode] = useState(true);
 
-            // حالات الدفع المباشر
+            const [payMethod, setPayMethod] = useState('usdt');
             const [txidInput, setTxidInput] = useState('');
             const [isUnlocked, setIsUnlocked] = useState(false);
 
-            // نموذج نشر كتاب (للمشرف فقط)
             const [adminBook, setAdminBook] = useState({
-                title: '', author: '', category: 'إدارة وأعمال', price: '', pages: 120, cover_image: '', pdf_url: '', description: ''
+                title: '', author: '', publisher: '', rights: '', category: 'إدارة وأعمال', price: '', pages: 120, cover_image: '', pdf_url: '', description: ''
             });
             const [adminCoverPreview, setAdminCoverPreview] = useState(null);
             const [isSubmitting, setIsSubmitting] = useState(false);
 
-            // نموذج تقديم مسودة (للزوار)
-            const [userProposal, setUserProposal] = useState({
-                title: '', author: '', contact: '', pdf_url: '', note: ''
-            });
+            // التحقق من صلاحية الآدمن (عبر البريد الإلكتروني المسجل أو رابط الطوارئ)
+            const isUserAdmin = urlAdminBypass || (currentUser && adminEmails.map(e => e.toLowerCase()).includes(currentUser.email.toLowerCase()));
 
-            // حماية ضد النسخ والنقر الأيمن
             useEffect(() => {
                 const handleContextMenu = (e) => e.preventDefault();
                 document.addEventListener('contextmenu', handleContextMenu);
                 return () => document.removeEventListener('contextmenu', handleContextMenu);
             }, []);
 
-            // المزامنة السحابية الحية
+            // مراقبة حالة تسجيل الدخول
+            useEffect(() => {
+                if (auth) {
+                    const unsubAuth = auth.onAuthStateChanged(user => {
+                        setCurrentUser(user);
+                        if (user && user.email) {
+                            setReviewAuthor(user.email.split('@')[0]);
+                        }
+                    });
+                    return () => unsubAuth();
+                }
+            }, []);
+
+            // تتبع المتواجدين الآن وإجمالي الزيارات
+            useEffect(() => {
+                if (!db) return;
+                const sessionId = sessionStorage.getItem('wr_session_id') || ('sess_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5));
+                sessionStorage.setItem('wr_session_id', sessionId);
+
+                // تسجيل زيارة جديدة مرة واحدة لكل جلسة
+                if (!sessionStorage.getItem('wr_counted')) {
+                    sessionStorage.setItem('wr_counted', '1');
+                    db.collection("analytics").doc("counters").set({
+                        totalVisits: firebase.firestore.FieldValue.increment(1)
+                    }, { merge: true }).catch(() => {});
+                }
+
+                // تحديث نبضة التواجد الحي كل 45 ثانية
+                const updatePresence = () => {
+                    db.collection("presence").doc(sessionId).set({
+                        lastSeen: Date.now()
+                    }).catch(() => {});
+                };
+                updatePresence();
+                const interval = setInterval(updatePresence, 45000);
+
+                // الاستماع لعدد المتواجدين خلال آخر دقيقتين
+                const unsubPresence = db.collection("presence").onSnapshot(snap => {
+                    const now = Date.now();
+                    let active = 0;
+                    snap.forEach(doc => {
+                        if (now - (doc.data().lastSeen || 0) < 120000) {
+                            active++;
+                        }
+                    });
+                    setOnlineUsersCount(active > 0 ? active : 1);
+                }, () => {});
+
+                const unsubCounters = db.collection("analytics").doc("counters").onSnapshot(doc => {
+                    if (doc.exists && doc.data().totalVisits) {
+                        setTotalVisits(doc.data().totalVisits);
+                    }
+                }, () => {});
+
+                return () => {
+                    clearInterval(interval);
+                    unsubPresence();
+                    unsubCounters();
+                };
+            }, []);
+
+            // المزامنة السحابية للبيانات
             useEffect(() => {
                 if (db) {
                     try {
-                        // جلب عنوان المحفظة
-                        db.collection("settings").doc("finance").get().then(doc => {
-                            if (doc.exists && doc.data().walletAddress) {
-                                setWalletAddress(doc.data().walletAddress);
-                                setWalletInput(doc.data().walletAddress);
-                                localStorage.setItem('wonderread_wallet', doc.data().walletAddress);
+                        // جلب قائمة المدراء المعتمدين
+                        db.collection("settings").doc("admins").onSnapshot(doc => {
+                            if (doc.exists && Array.isArray(doc.data().emails)) {
+                                const list = doc.data().emails;
+                                if (!list.includes(OWNER_EMAIL)) list.unshift(OWNER_EMAIL);
+                                setAdminEmails(list);
                             }
-                        }).catch(() => {});
+                        }, () => {});
+
+                        // جلب الإعدادات المالية
+                        db.collection("settings").doc("finance").onSnapshot(doc => {
+                            if (doc.exists) {
+                                const data = doc.data();
+                                const merged = {
+                                    walletAddress: data.walletAddress || DEFAULT_WALLET,
+                                    egyptPhone: data.egyptPhone || '',
+                                    egpRate: data.egpRate || 50,
+                                    shamCashId: data.shamCashId || '',
+                                    contactPhone1: data.contactPhone1 || '',
+                                    contactPhone2: data.contactPhone2 || ''
+                                };
+                                setSettings(merged);
+                                setSettingsForm(merged);
+                                localStorage.setItem('wonderread_settings', JSON.stringify(merged));
+                            }
+                        }, () => {});
 
                         // جلب الكتب
                         const unsubBooks = db.collection("books").onSnapshot(snapshot => {
@@ -228,47 +336,170 @@
                             }
                         }, () => setIsCloudActive(false));
 
-                        // جلب المسودات للأدمن
-                        let unsubProposals = () => {};
-                        if (isAdminMode) {
-                            unsubProposals = db.collection("proposals").onSnapshot(snapshot => {
-                                const pData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-                                setProposals(pData);
-                                localStorage.setItem('wonderread_proposals', JSON.stringify(pData));
-                            }, () => {});
-                        }
+                        // جلب التعليقات والتقييمات
+                        const unsubReviews = db.collection("reviews").onSnapshot(snapshot => {
+                            const revData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                            setReviews(revData);
+                        }, () => {});
 
-                        return () => { unsubBooks(); unsubProposals(); };
+                        // جلب المدفوعات
+                        const unsubPayments = db.collection("payments").onSnapshot(snapshot => {
+                            const payData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                            setPayments(payData);
+                        }, () => {});
+
+                        return () => { unsubBooks(); unsubReviews(); unsubPayments(); };
                     } catch (err) {
                         setIsCloudActive(false);
                     }
                 }
-            }, [isAdminMode]);
+            }, []);
 
-            // تحديث عنوان المحفظة من الإدارة
-            const handleUpdateWallet = async (e) => {
+            // تسجيل الدخول أو إنشاء حساب
+            const handleAuthSubmit = async (e) => {
                 e.preventDefault();
-                const cleaned = sanitizeInput(walletInput.trim());
-                if (!cleaned) {
-                    alert("يرجى إدخال عنوان محفظة صحيح.");
-                    return;
+                if (!auth) return alert("خدمة المصادقة غير متوفرة حالياً.");
+                const email = authEmail.trim();
+                const pass = authPassword.trim();
+                if (!email || pass.length < 6) {
+                    return alert("يرجى إدخال بريد إلكتروني صحيح وكلمة مرور لا تقل عن 6 أحرف.");
                 }
-                setWalletAddress(cleaned);
-                localStorage.setItem('wonderread_wallet', cleaned);
-
-                if (isCloudActive && db) {
-                    try {
-                        await db.collection("settings").doc("finance").set({ walletAddress: cleaned }, { merge: true });
-                        alert("تم تحديث عنوان المحفظة سحابياً بنجاح!");
-                    } catch (err) {
-                        alert("تم الحفظ محلياً (حدث خطأ بالسحابة: " + err.message + ")");
+                setIsSubmitting(true);
+                try {
+                    if (isRegisterMode) {
+                        await auth.createUserWithEmailAndPassword(email, pass);
+                        alert("تم إنشاء الحساب وتسجيل الدخول بنجاح!");
+                    } else {
+                        await auth.signInWithEmailAndPassword(email, pass);
+                        alert("أهلاً بك! تم تسجيل الدخول بنجاح.");
                     }
-                } else {
-                    alert("تم حفظ عنوان المحفظة محلياً بنجاح!");
+                    setAuthEmail('');
+                    setAuthPassword('');
+                    setCurrentScreen('home');
+                } catch (err) {
+                    alert("تنبيه: " + err.message);
+                } finally {
+                    setIsSubmitting(false);
                 }
             };
 
-            // رفع وضغط الغلاف
+            const handleLogout = async () => {
+                if (auth) {
+                    await auth.signOut();
+                    setCurrentUser(null);
+                    setCurrentScreen('home');
+                }
+            };
+
+            // إضافة مدير جديد عبر بريده الإلكتروني
+            const handleAddAdminEmail = async (e) => {
+                e.preventDefault();
+                const emailToAdd = newAdminEmailInput.trim().toLowerCase();
+                if (!emailToAdd || !emailToAdd.includes('@')) {
+                    return alert("يرجى كتابة بريد إلكتروني صحيح.");
+                }
+                if (adminEmails.map(e => e.toLowerCase()).includes(emailToAdd)) {
+                    return alert("هذا البريد مضاف مسبقاً ضمن المدراء.");
+                }
+                const updatedList = [...adminEmails, emailToAdd];
+                setAdminEmails(updatedList);
+                setNewAdminEmailInput('');
+                if (db) {
+                    await db.collection("settings").doc("admins").set({ emails: updatedList }, { merge: true });
+                }
+                alert("تم تعيين المدير الجديد بنجاح! سيظهر له زر الإدارة بمجرد دخوله بهذا البريد.");
+            };
+
+            const handleRemoveAdminEmail = async (emailToRemove) => {
+                if (emailToRemove.toLowerCase() === OWNER_EMAIL.toLowerCase()) {
+                    return alert("لا يمكن حذف حساب المالك الأساسي.");
+                }
+                if (confirm(`هل تريد إزالة صلاحية الإدارة عن ${emailToRemove}؟`)) {
+                    const updatedList = adminEmails.filter(e => e !== emailToRemove);
+                    setAdminEmails(updatedList);
+                    if (db) {
+                        await db.collection("settings").doc("admins").set({ emails: updatedList }, { merge: true });
+                    }
+                }
+            };
+
+            // إرسال تعليق وتقييم للكتاب
+            const handleAddReview = async (e) => {
+                e.preventDefault();
+                if (!selectedBook) return;
+                const cleanName = sanitizeInput((reviewAuthor || (currentUser ? currentUser.email.split('@')[0] : '')).trim());
+                const cleanComment = sanitizeInput(reviewComment.trim());
+
+                if (!cleanName || !cleanComment) {
+                    return alert("يرجى كتابة اسمك وتعليقك على الكتاب.");
+                }
+
+                const newRev = {
+                    bookId: selectedBook.id,
+                    bookTitle: selectedBook.title,
+                    authorName: cleanName,
+                    userEmail: currentUser ? currentUser.email : 'زائر',
+                    rating: Number(reviewRating),
+                    comment: cleanComment,
+                    date: new Date().toLocaleDateString('ar-EG')
+                };
+
+                try {
+                    if (db) {
+                        await db.collection("reviews").add(newRev);
+                    } else {
+                        setReviews(prev => [newRev, ...prev]);
+                    }
+                    setReviewComment('');
+                    setReviewRating(5);
+                    alert("شكراً لك! تم نشر تقييمك وتعليقك بنجاح.");
+                } catch (err) {
+                    alert("حدث خطأ أثناء نشر التعليق: " + err.message);
+                }
+            };
+
+            const handleDeleteReview = async (id) => {
+                if (confirm("هل تريد حذف هذا التعليق؟")) {
+                    if (db && id) {
+                        await db.collection("reviews").doc(id).delete();
+                    }
+                }
+            };
+
+            // حساب متوسط التقييم لكتاب معين
+            const getBookAverageRating = (bookId) => {
+                const bookRevs = reviews.filter(r => r.bookId === bookId);
+                if (bookRevs.length === 0) return "5.0";
+                const sum = bookRevs.reduce((acc, r) => acc + (Number(r.rating) || 5), 0);
+                return (sum / bookRevs.length).toFixed(1);
+            };
+
+            const handleSaveSettings = async (e) => {
+                e.preventDefault();
+                const cleaned = {
+                    walletAddress: sanitizeInput(settingsForm.walletAddress.trim()) || DEFAULT_WALLET,
+                    egyptPhone: sanitizeInput(settingsForm.egyptPhone.trim()),
+                    egpRate: parseFloat(settingsForm.egpRate) || 50,
+                    shamCashId: sanitizeInput(settingsForm.shamCashId.trim()),
+                    contactPhone1: sanitizeInput(settingsForm.contactPhone1.trim()),
+                    contactPhone2: sanitizeInput(settingsForm.contactPhone2.trim())
+                };
+
+                setSettings(cleaned);
+                localStorage.setItem('wonderread_settings', JSON.stringify(cleaned));
+
+                if (isCloudActive && db) {
+                    try {
+                        await db.collection("settings").doc("finance").set(cleaned, { merge: true });
+                        alert("تم حفظ الإعدادات وأرقام التواصل والمحافظ بنجاح!");
+                    } catch (err) {
+                        alert("تم الحفظ محلياً: " + err.message);
+                    }
+                } else {
+                    alert("تم حفظ الإعدادات محلياً بنجاح!");
+                }
+            };
+
             const handleImageUpload = async (e) => {
                 const file = e.target.files[0];
                 if (file) {
@@ -282,11 +513,12 @@
                 }
             };
 
-            // نشر كتاب جديد من الإدارة
             const handleAdminPublishBook = async (e) => {
                 e.preventDefault();
                 const cleanTitle = sanitizeInput(adminBook.title.trim());
                 const cleanAuthor = sanitizeInput(adminBook.author.trim());
+                const cleanPublisher = sanitizeInput(adminBook.publisher.trim()) || 'نشر مستقل';
+                const cleanRights = sanitizeInput(adminBook.rights.trim()) || 'جميع الحقوق محفوظة للمؤلف';
                 const cleanDesc = sanitizeInput(adminBook.description.trim());
                 const cleanPdf = adminBook.pdf_url.trim();
 
@@ -305,6 +537,8 @@
                 const item = {
                     title: cleanTitle,
                     author: cleanAuthor,
+                    publisher: cleanPublisher,
+                    rights: cleanRights,
                     category: adminBook.category,
                     price: parseFloat(adminBook.price) || 0,
                     pages: parseInt(adminBook.pages) || 120,
@@ -324,71 +558,13 @@
                         localStorage.setItem('wonderread_books', JSON.stringify(local));
                     }
                     alert("تم نشر الكتاب رسمياً في المكتبة بنجاح!");
-                    setAdminBook({ title: '', author: '', category: 'إدارة وأعمال', price: '', pages: 120, cover_image: '', pdf_url: '', description: '' });
+                    setAdminBook({ title: '', author: '', publisher: '', rights: '', category: 'إدارة وأعمال', price: '', pages: 120, cover_image: '', pdf_url: '', description: '' });
                     setAdminCoverPreview(null);
                     setCurrentScreen('home');
                 } catch (err) {
                     alert("حدث خطأ: " + err.message);
                 } finally {
                     setIsSubmitting(false);
-                }
-            };
-
-            // تقديم مسودة من كاتب زائر
-            const handleUserSubmitProposal = async (e) => {
-                e.preventDefault();
-                const cleanTitle = sanitizeInput(userProposal.title.trim());
-                const cleanAuthor = sanitizeInput(userProposal.author.trim());
-                const cleanContact = sanitizeInput(userProposal.contact.trim());
-                const cleanNote = sanitizeInput(userProposal.note.trim());
-                const cleanPdf = userProposal.pdf_url.trim();
-
-                if (!cleanTitle || !cleanAuthor || !cleanPdf) {
-                    alert("يرجى ملء الحقول المطلوبة.");
-                    return;
-                }
-
-                if (!isValidUrl(cleanPdf)) {
-                    alert("يرجى وضع رابط PDF صالح ومباشر يبدأ بـ https://");
-                    return;
-                }
-
-                setIsSubmitting(true);
-                const proposalItem = {
-                    title: cleanTitle,
-                    author: cleanAuthor,
-                    contact: cleanContact || 'غير محدد',
-                    pdf_url: cleanPdf,
-                    note: cleanNote || '',
-                    submittedAt: new Date().toLocaleString('ar-EG')
-                };
-
-                try {
-                    if (isCloudActive && db) {
-                        await db.collection("proposals").add(proposalItem);
-                    } else {
-                        const localP = [proposalItem, ...proposals];
-                        setProposals(localP);
-                        localStorage.setItem('wonderread_proposals', JSON.stringify(localP));
-                    }
-                    alert("شكراً لك! تم استلام مقترحك بنجاح وسيتواصل معك المشرف بعد مراجعته.");
-                    setUserProposal({ title: '', author: '', contact: '', pdf_url: '', note: '' });
-                    setCurrentScreen('home');
-                } catch (err) {
-                    alert("تعذر الإرسال: " + err.message);
-                } finally {
-                    setIsSubmitting(false);
-                }
-            };
-
-            const handleDeleteProposal = async (id) => {
-                if (confirm("هل تريد حذف هذا المقترح نهائياً؟")) {
-                    if (isCloudActive && db) {
-                        try { await db.collection("proposals").doc(id).delete(); } catch(e){}
-                    }
-                    const updated = proposals.filter(p => p.id !== id);
-                    setProposals(updated);
-                    localStorage.setItem('wonderread_proposals', JSON.stringify(updated));
                 }
             };
 
@@ -403,25 +579,45 @@
                 }
             };
 
-            const handleCopyAddress = () => {
-                navigator.clipboard.writeText(walletAddress);
-                alert("تم نسخ عنوان محفظة بايننس بنجاح!");
+            const handleSettlePayouts = async () => {
+                if (payments.length === 0) return;
+                if (confirm("هل قمت بسحب هذه الأرباح إلى شام كاش أو بايننس وتريد تصفير السجل لبدء دورة جديدة؟")) {
+                    if (isCloudActive && db) {
+                        for (const p of payments) {
+                            if (p.id) {
+                                try { await db.collection("payments").doc(p.id).delete(); } catch(e){}
+                            }
+                        }
+                    }
+                    setPayments([]);
+                    alert("تم تأكيد السحب وتصفير دورة الأرباح بنجاح!");
+                }
+            };
+
+            const copyText = (txt, msg) => {
+                navigator.clipboard.writeText(txt);
+                alert(msg);
             };
 
             const handleQuickPay = async () => {
                 const cleanTxid = sanitizeInput(txidInput.trim());
-                if (!cleanTxid || cleanTxid.length < 8) {
-                    alert("يرجى كتابة رقم أو رمز عملية صحيح (TXID) للتأكيد.");
+                if (!cleanTxid || cleanTxid.length < 4) {
+                    alert("يرجى كتابة رقم العملية أو آخر 4 أرقام من رقم التحويل للتأكيد.");
                     return;
                 }
+
+                const amountDisplay = payMethod === 'egypt' 
+                    ? `${Math.round(selectedBook.price * settings.egpRate)} ج.م (مصر)` 
+                    : `${selectedBook.price} USDT`;
 
                 if (isCloudActive && db) {
                     try {
                         await db.collection("payments").add({
                             bookTitle: selectedBook.title,
-                            amount: selectedBook.price,
+                            amountUsd: selectedBook.price,
+                            amountDisplay: amountDisplay,
+                            method: payMethod === 'egypt' ? 'فودافون كاش / إنستاباي' : 'Binance USDT',
                             txid: cleanTxid,
-                            walletReceived: walletAddress,
                             date: new Date().toLocaleString('ar-EG')
                         });
                     } catch (e) {}
@@ -430,6 +626,8 @@
                 setIsUnlocked(true);
                 alert("تم استلام العملية وتأكيدها! تم فتح قراءة الكتاب.");
             };
+
+            const totalUsdEarned = payments.reduce((sum, item) => sum + (parseFloat(item.amountUsd) || 0), 0);
 
             return (
                 <div className="min-h-screen bg-luxuryBg text-white pb-20 select-none">
@@ -441,29 +639,41 @@
                             </div>
                             <div>
                                 <h1 className="text-lg font-extrabold tracking-wider text-transparent bg-clip-text bg-gradient-to-l from-gold to-white">WonderRead</h1>
-                                <p className="text-[9px] text-gold/80 -mt-1 font-light">
-                                    {isCloudActive ? "سحابي متصل ومحمي ✓" : "المكتبة الرقمية الآمنة"}
-                                </p>
+                                <div className="flex items-center gap-2 -mt-1">
+                                    <span className="text-[9px] text-emerald-400 flex items-center gap-1">
+                                        <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
+                                        متواجد الآن: {onlineUsersCount}
+                                    </span>
+                                </div>
                             </div>
                         </div>
 
-                        <div className="flex items-center space-x-2 space-x-reverse">
-                            <button 
-                                onClick={() => setCurrentScreen('submit-proposal')}
-                                className="px-2.5 py-1.5 rounded-full text-[11px] font-semibold bg-luxuryCard border border-gold/40 text-gold hover:bg-gold/10"
-                            >
-                                تقديم مسودة عمل +
-                            </button>
+                        <div className="flex items-center space-x-1.5 space-x-reverse">
+                            {!currentUser ? (
+                                <button 
+                                    onClick={() => setCurrentScreen('auth')}
+                                    className="px-2.5 py-1.5 rounded-full text-[11px] font-semibold bg-luxuryCard border border-luxuryBorder text-gray-300 hover:border-gold"
+                                >
+                                    دخول / حساب
+                                </button>
+                            ) : (
+                                <button 
+                                    onClick={() => setCurrentScreen('auth')}
+                                    className="px-2.5 py-1.5 rounded-full text-[10px] font-semibold bg-luxuryCard border border-gold/30 text-gold truncate max-w-[90px]"
+                                >
+                                    {currentUser.email.split('@')[0]}
+                                </button>
+                            )}
 
-                            {isAdminMode && (
+                            {isUserAdmin && (
                                 <button 
                                     onClick={() => setCurrentScreen('admin')}
-                                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all relative ${currentScreen === 'admin' ? 'bg-gold text-black' : 'bg-gold/10 text-gold border border-gold/30'}`}
+                                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all relative ${currentScreen === 'admin' ? 'bg-gold text-black' : 'bg-gold/15 text-gold border border-gold/40'}`}
                                 >
-                                    لوحة الإدارة
-                                    {proposals.length > 0 && (
-                                        <span className="absolute -top-1 -right-1 bg-red-600 text-white w-4 h-4 rounded-full text-[9px] flex items-center justify-center font-bold">
-                                            {proposals.length}
+                                    الإدارة
+                                    {payments.length > 0 && (
+                                        <span className="absolute -top-1 -right-1 bg-emerald-600 text-white w-4 h-4 rounded-full text-[9px] flex items-center justify-center font-bold">
+                                            {payments.length}
                                         </span>
                                     )}
                                 </button>
@@ -477,11 +687,16 @@
                         {currentScreen === 'home' && (
                             <div className="space-y-6">
                                 <div className="rounded-2xl border border-gold/20 p-5 bg-gradient-to-br from-luxuryCard to-black shadow-xl">
-                                    <span className="text-[10px] font-bold text-gold bg-gold/10 px-2.5 py-1 rounded-full border border-gold/20">
-                                        المكتبة الفاخرة المعتمدة
-                                    </span>
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-[10px] font-bold text-gold bg-gold/10 px-2.5 py-1 rounded-full border border-gold/20">
+                                            المكتبة الفاخرة المعتمدة
+                                        </span>
+                                        <span className="text-[10px] text-gray-400">
+                                            👁️ الزيارات: {totalVisits}
+                                        </span>
+                                    </div>
                                     <h2 className="text-xl font-extrabold mt-3 text-white leading-tight">عالم من المعرفة الفاخرة بين يديك</h2>
-                                    <p className="text-xs text-gray-400 mt-2 font-light">تصفح الكتب واقرأ العينات واستمتع بتجربة قراءة آمنة بالكامل.</p>
+                                    <p className="text-xs text-gray-400 mt-2 font-light">تصفح الكتب المعتمدة، قيّم القراءات، واستمتع بتجربة قراءة آمنة ومحمية بالكامل.</p>
                                     <div className="flex gap-2 mt-4">
                                         <button 
                                             onClick={() => setCurrentScreen('library')}
@@ -490,10 +705,10 @@
                                             استكشف المكتبة
                                         </button>
                                         <button 
-                                            onClick={() => setCurrentScreen('submit-proposal')}
+                                            onClick={() => setCurrentScreen('contact-publish')}
                                             className="px-3 py-2 bg-luxuryCard border border-gold/30 text-gold rounded-lg text-xs font-semibold"
                                         >
-                                            تقديم مسودة للنشر
+                                            انشر كتابك معنا
                                         </button>
                                     </div>
                                 </div>
@@ -516,72 +731,178 @@
                                 <div>
                                     <h3 className="text-sm font-bold border-r-2 border-gold pr-2 mb-3">الكتب المعتمدة بالمكتبة ({books.length})</h3>
                                     <div className="grid grid-cols-2 gap-3">
-                                        {books.map(b => (
-                                            <div 
-                                                key={b.id} 
-                                                onClick={() => { setSelectedBook(b); setIsUnlocked(false); setTxidInput(''); setCurrentScreen('details'); }}
-                                                className="bg-luxuryCard border border-luxuryBorder rounded-xl overflow-hidden cursor-pointer hover:border-gold/40 transition-all"
-                                            >
-                                                <div className="aspect-[3/4] overflow-hidden bg-black/40">
-                                                    <img src={b.cover_image} alt="" className="w-full h-full object-cover" />
-                                                </div>
-                                                <div className="p-2.5 space-y-1">
-                                                    <h4 className="text-xs font-bold text-white line-clamp-1">{b.title}</h4>
-                                                    <p className="text-[10px] text-gray-400 line-clamp-1">{b.author}</p>
-                                                    <div className="flex justify-between items-center pt-1 border-t border-luxuryBorder">
-                                                        <span className="text-[9px] text-gold font-bold">{b.price === 0 ? "مجاني" : `${b.price} $`}</span>
-                                                        <span className="text-[9px] text-gray-400">{b.category}</span>
+                                        {books.map(b => {
+                                            const avgRating = getBookAverageRating(b.id);
+                                            return (
+                                                <div 
+                                                    key={b.id} 
+                                                    onClick={() => { setSelectedBook(b); setIsUnlocked(false); setTxidInput(''); setPayMethod(settings.egyptPhone ? 'egypt' : 'usdt'); setCurrentScreen('details'); }}
+                                                    className="bg-luxuryCard border border-luxuryBorder rounded-xl overflow-hidden cursor-pointer hover:border-gold/40 transition-all"
+                                                >
+                                                    <div className="aspect-[3/4] overflow-hidden bg-black/40 relative">
+                                                        <img src={b.cover_image} alt="" className="w-full h-full object-cover" />
+                                                        <span className="absolute top-2 left-2 bg-black/80 text-gold text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5">
+                                                            ⭐ {avgRating}
+                                                        </span>
+                                                    </div>
+                                                    <div className="p-2.5 space-y-1">
+                                                        <h4 className="text-xs font-bold text-white line-clamp-1">{b.title}</h4>
+                                                        <p className="text-[10px] text-gray-400 line-clamp-1">{b.author}</p>
+                                                        <div className="flex justify-between items-center pt-1 border-t border-luxuryBorder">
+                                                            <span className="text-[9px] text-gold font-bold">{b.price === 0 ? "مجاني" : `${b.price} $`}</span>
+                                                            <span className="text-[9px] text-gray-400">{b.category}</span>
+                                                        </div>
                                                     </div>
                                                 </div>
-                                            </div>
-                                        ))}
+                                            );
+                                        })}
                                     </div>
                                 </div>
                             </div>
                         )}
 
-                        {/* 2. تقديم مسودة عمل (للزوار) */}
-                        {currentScreen === 'submit-proposal' && (
+                        {/* شاشة تسجيل الدخول والحسابات (تُفعل صلاحية المدراء تلقائياً) */}
+                        {currentScreen === 'auth' && (
                             <div className="space-y-4">
                                 <div className="flex justify-between items-center">
-                                    <h2 className="text-sm font-bold text-gold">تقديم مسودة عمل للمراجعة</h2>
-                                    <button onClick={() => setCurrentScreen('home')} className="text-xs text-gray-400">إلغاء</button>
-                                </div>
-                                <div className="bg-luxuryCard p-3 rounded-xl border border-luxuryBorder text-xs text-gray-300 leading-relaxed">
-                                    أهلاً بك! يمكنك إرسال مسودة كتابك أو ملفك إلى الإدارة لمراجعته؛ لن يُنشر أي عمل في المكتبة إلا بعد اعتماده وتدقيقه رسمياً من قِبل المشرف.
+                                    <h2 className="text-sm font-bold text-gold">الحساب الشخصي وصلاحيات الإدارة</h2>
+                                    <button onClick={() => setCurrentScreen('home')} className="text-xs text-gray-400">رجوع</button>
                                 </div>
 
-                                <form onSubmit={handleUserSubmitProposal} className="bg-luxuryCard p-4 rounded-xl border border-luxuryBorder space-y-3 text-xs">
-                                    <div>
-                                        <label className="text-gray-300 block mb-1">عنوان العمل أو المسودة *</label>
-                                        <input type="text" value={userProposal.title} onChange={e => setUserProposal({...userProposal, title: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white" placeholder="اسم المسودة" required />
+                                {currentUser ? (
+                                    <div className="bg-luxuryCard p-5 rounded-2xl border border-gold/30 space-y-4 text-center text-xs">
+                                        <div className="w-12 h-12 rounded-full bg-gold/20 text-gold flex items-center justify-center mx-auto text-lg font-black">
+                                            {currentUser.email[0].toUpperCase()}
+                                        </div>
+                                        <div>
+                                            <p className="text-gray-400">مسجل الدخول بالبريد:</p>
+                                            <p className="text-sm font-bold text-white mt-0.5" dir="ltr">{currentUser.email}</p>
+                                            {isUserAdmin && (
+                                                <span className="inline-block mt-2 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-400 text-[11px] font-bold">
+                                                    ✓ حساب معتمد بصلاحية مدير (Admin)
+                                                </span>
+                                            )}
+                                        </div>
+                                        {isUserAdmin && (
+                                            <button 
+                                                onClick={() => setCurrentScreen('admin')}
+                                                className="w-full py-2.5 bg-gradient-to-l from-gold-dark to-gold text-black font-bold rounded-lg"
+                                            >
+                                                الدخول إلى لوحة الإدارة
+                                            </button>
+                                        )}
+                                        <button 
+                                            onClick={handleLogout}
+                                            className="w-full py-2 bg-red-950/40 border border-red-500/30 text-red-400 rounded-lg font-semibold"
+                                        >
+                                            تسجيل الخروج
+                                        </button>
                                     </div>
-                                    <div>
-                                        <label className="text-gray-300 block mb-1">اسم المؤلف *</label>
-                                        <input type="text" value={userProposal.author} onChange={e => setUserProposal({...userProposal, author: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white" placeholder="اسمك الكريم" required />
-                                    </div>
-                                    <div>
-                                        <label className="text-gold font-bold block mb-1">رابط ملف PDF (Google Drive أو مباشر) *</label>
-                                        <input type="url" value={userProposal.pdf_url} onChange={e => setUserProposal({...userProposal, pdf_url: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white text-[11px]" placeholder="https://drive.google.com/..." required />
-                                    </div>
-                                    <div>
-                                        <label className="text-gray-300 block mb-1">وسيلة التواصل (واتساب أو بريد إلكتروني)</label>
-                                        <input type="text" value={userProposal.contact} onChange={e => setUserProposal({...userProposal, contact: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white" placeholder="رقم هاتفك أو بريدك" />
-                                    </div>
-                                    <div>
-                                        <label className="text-gray-300 block mb-1">ملاحظة أو نبذة للإدارة</label>
-                                        <textarea rows="2" value={userProposal.note} onChange={e => setUserProposal({...userProposal, note: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white" placeholder="نبذة مختصرة عن عملك..."></textarea>
-                                    </div>
-                                    <button type="submit" disabled={isSubmitting} className="w-full py-2.5 bg-gradient-to-l from-gold-dark to-gold text-black font-bold rounded-lg shadow-lg">
-                                        {isSubmitting ? "جاري الإرسال..." : "إرسال المسودة إلى الإدارة"}
-                                    </button>
-                                </form>
+                                ) : (
+                                    <form onSubmit={handleAuthSubmit} className="bg-luxuryCard p-4 rounded-2xl border border-luxuryBorder space-y-3 text-xs">
+                                        <p className="text-gray-400 text-[11px] leading-relaxed">
+                                            التصفح متاح للجميع بدون حساب. سجّل دخولك ببريدك الإلكتروني لحفظ هويتك في التعليقات أو لتفعيل صلاحيات الإدارة الممنوحة لبريدك.
+                                        </p>
+                                        <div>
+                                            <label className="text-gray-300 block mb-1">البريد الإلكتروني الصحيح *</label>
+                                            <input 
+                                                type="email" 
+                                                value={authEmail} 
+                                                onChange={e => setAuthEmail(e.target.value)} 
+                                                className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2.5 text-white text-left" 
+                                                dir="ltr"
+                                                placeholder="name@example.com" 
+                                                required 
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="text-gray-300 block mb-1">كلمة المرور (6 أحرف على الأقل) *</label>
+                                            <input 
+                                                type="password" 
+                                                value={authPassword} 
+                                                onChange={e => setAuthPassword(e.target.value)} 
+                                                className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2.5 text-white text-left" 
+                                                dir="ltr"
+                                                placeholder="••••••••" 
+                                                required 
+                                            />
+                                        </div>
+                                        <button type="submit" disabled={isSubmitting} className="w-full py-2.5 bg-gradient-to-l from-gold-dark to-gold text-black font-bold rounded-lg">
+                                            {isSubmitting ? "جاري المعالجة..." : (isRegisterMode ? "إنشاء حساب جديد" : "تسجيل الدخول")}
+                                        </button>
+                                        <button 
+                                            type="button" 
+                                            onClick={() => setIsRegisterMode(!isRegisterMode)}
+                                            className="w-full text-center text-gold underline pt-1 text-[11px]"
+                                        >
+                                            {isRegisterMode ? "لديك حساب بالفعل؟ سجّل الدخول" : "ليس لديك حساب؟ أنشئ حساباً جديداً"}
+                                        </button>
+                                    </form>
+                                )}
                             </div>
                         )}
 
-                        {/* 3. تفاصيل الكتاب مع بطاقة الدفع المباشرة */}
+                        {/* 2. نافذة التواصل المباشر لطلب نشر كتاب */}
+                        {currentScreen === 'contact-publish' && (
+                            <div className="space-y-4">
+                                <div className="flex justify-between items-center">
+                                    <h2 className="text-sm font-bold text-gold">طلب نشر كتاب في المكتبة</h2>
+                                    <button onClick={() => setCurrentScreen('home')} className="text-xs text-gray-400">رجوع</button>
+                                </div>
+
+                                <div className="bg-luxuryCard p-5 rounded-2xl border border-gold/30 space-y-4 text-xs leading-relaxed">
+                                    <div className="text-center space-y-1">
+                                        <span className="text-2xl">📚</span>
+                                        <h3 className="text-sm font-extrabold text-white">هل لديك كتاب وترغب بنشره في WonderRead؟</h3>
+                                        <p className="text-gray-400 text-[11px]">
+                                            لضمان جودة الملفات وحفظ حقوق الملكية الفكرية، يتم استلام ملفات الـ PDF وصور الأغلفة ومراجعتها مباشرة عبر أرقام الإدارة المعتمدة أدناه:
+                                        </p>
+                                    </div>
+
+                                    <div className="space-y-2.5 pt-2">
+                                        {settings.contactPhone1 && (
+                                            <div className="bg-luxuryBg p-3 rounded-xl border border-luxuryBorder flex justify-between items-center">
+                                                <div>
+                                                    <span className="text-[10px] text-gray-400 block">رقم التواصل الأول (واتساب / تيليجرام):</span>
+                                                    <span className="text-sm font-bold text-gold font-mono" dir="ltr">{settings.contactPhone1}</span>
+                                                </div>
+                                                <button 
+                                                    onClick={() => copyText(settings.contactPhone1, "تم نسخ الرقم الأول بنجاح!")}
+                                                    className="px-3 py-1.5 bg-gold/20 text-gold rounded-lg text-[11px] font-bold"
+                                                >
+                                                    نسخ الرقم
+                                                </button>
+                                            </div>
+                                        )}
+
+                                        {settings.contactPhone2 && (
+                                            <div className="bg-luxuryBg p-3 rounded-xl border border-luxuryBorder flex justify-between items-center">
+                                                <div>
+                                                    <span className="text-[10px] text-gray-400 block">رقم التواصل الثاني (بديل):</span>
+                                                    <span className="text-sm font-bold text-gold font-mono" dir="ltr">{settings.contactPhone2}</span>
+                                                </div>
+                                                <button 
+                                                    onClick={() => copyText(settings.contactPhone2, "تم نسخ الرقم الثاني بنجاح!")}
+                                                    className="px-3 py-1.5 bg-gold/20 text-gold rounded-lg text-[11px] font-bold"
+                                                >
+                                                    نسخ الرقم
+                                                </button>
+                                            </div>
+                                        )}
+
+                                        {!settings.contactPhone1 && !settings.contactPhone2 && (
+                                            <div className="bg-luxuryBg p-4 rounded-xl border border-luxuryBorder text-center text-gray-400">
+                                                سيتم إدراج أرقام التواصل المباشر مع الإدارة قريباً.
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* 3. تفاصيل الكتاب + الدفع + التعليقات والتقييم (5 نجوم) */}
                         {currentScreen === 'details' && selectedBook && (
-                            <div className="space-y-5">
+                            <div className="space-y-4">
                                 <button onClick={() => setCurrentScreen('home')} className="text-xs text-gold flex items-center gap-1">
                                     <span>← العودة للرئيسية</span>
                                 </button>
@@ -591,9 +912,29 @@
                                     </div>
                                     <h2 className="text-base font-black text-white">{selectedBook.title}</h2>
                                     <p className="text-xs text-gold mt-0.5">{selectedBook.author}</p>
+                                    <div className="flex justify-center items-center gap-2 mt-1 text-xs">
+                                        <span className="text-yellow-400 font-bold">⭐ {getBookAverageRating(selectedBook.id)} / 5</span>
+                                        <span className="text-gray-500">({reviews.filter(r => r.bookId === selectedBook.id).length} تقييم)</span>
+                                    </div>
                                     <p className="text-xs text-emerald-400 font-bold mt-1">
-                                        {selectedBook.price === 0 ? "كتاب متاح مجاناً" : `السعر: ${selectedBook.price} USDT (دولار)`}
+                                        {selectedBook.price === 0 
+                                            ? "كتاب متاح مجاناً" 
+                                            : settings.egyptPhone 
+                                                ? `السعر: ${selectedBook.price} $ (أو ${Math.round(selectedBook.price * settings.egpRate)} ج.م)`
+                                                : `السعر: ${selectedBook.price} USDT (دولار)`}
                                     </p>
+                                </div>
+
+                                {/* بطاقة دار النشر وحقوق الملكية الفكرية */}
+                                <div className="bg-luxuryCard p-3 rounded-xl border border-gold/20 text-[11px] space-y-1.5">
+                                    <div className="flex justify-between">
+                                        <span className="text-gray-400">🏛️ دار النشر:</span>
+                                        <span className="text-white font-semibold">{selectedBook.publisher || "نشر مستقل"}</span>
+                                    </div>
+                                    <div className="flex justify-between border-t border-luxuryBorder/50 pt-1.5">
+                                        <span className="text-gray-400">⚖️ حقوق الملكية:</span>
+                                        <span className="text-gold font-semibold">{selectedBook.rights || "جميع الحقوق محفوظة"}</span>
+                                    </div>
                                 </div>
 
                                 <div className="bg-luxuryCard p-3 rounded-xl border border-luxuryBorder text-xs text-gray-300 leading-relaxed">
@@ -601,34 +942,68 @@
                                     {selectedBook.description}
                                 </div>
 
-                                {/* وسيلة الدفع الخفيفة */}
+                                {/* بوابة الدفع الذكية */}
                                 {selectedBook.price > 0 && !isUnlocked ? (
                                     <div className="bg-gradient-to-br from-luxuryCard to-black border border-yellow-500/30 rounded-xl p-3.5 space-y-3 text-xs">
-                                        <div className="flex justify-between items-center border-b border-luxuryBorder pb-2">
-                                            <span className="font-bold text-yellow-500 flex items-center gap-1">
-                                                <span>🟡</span> الدفع المباشر عبر Binance USDT
-                                            </span>
-                                            <span className="text-[10px] bg-yellow-500/10 text-yellow-400 px-2 py-0.5 rounded font-mono">
-                                                BEP20 / TRC20
-                                            </span>
-                                        </div>
-
-                                        <div>
-                                            <label className="text-gray-400 block mb-1 text-[11px]">عنوان محفظة الاستلام (اضغط للنسخ):</label>
-                                            <div 
-                                                onClick={handleCopyAddress}
-                                                className="bg-black/60 p-2.5 rounded-lg border border-yellow-500/20 text-[10px] font-mono break-all text-yellow-300 cursor-pointer flex justify-between items-center"
-                                            >
-                                                <span>{walletAddress}</span>
-                                                <span className="text-[9px] bg-yellow-500/20 text-yellow-400 px-1.5 py-0.5 rounded ml-1">نسخ</span>
+                                        {settings.egyptPhone ? (
+                                            <div className="grid grid-cols-2 gap-1.5 bg-black p-1 rounded-lg border border-luxuryBorder">
+                                                <button 
+                                                    onClick={() => setPayMethod('egypt')}
+                                                    className={`py-1.5 rounded-md font-bold text-[11px] transition-all ${payMethod === 'egypt' ? 'bg-red-600 text-white' : 'text-gray-400'}`}
+                                                >
+                                                    🇪🇬 داخل مصر (كاش / إنستاباي)
+                                                </button>
+                                                <button 
+                                                    onClick={() => setPayMethod('usdt')}
+                                                    className={`py-1.5 rounded-md font-bold text-[11px] transition-all ${payMethod === 'usdt' ? 'bg-yellow-500 text-black' : 'text-gray-400'}`}
+                                                >
+                                                    🌍 دولي (Binance USDT)
+                                                </button>
                                             </div>
-                                        </div>
+                                        ) : (
+                                            <div className="flex justify-between items-center border-b border-luxuryBorder pb-2">
+                                                <span className="font-bold text-yellow-500">🟡 الدفع المباشر عبر Binance USDT</span>
+                                                <span className="text-[10px] bg-yellow-500/10 text-yellow-400 px-2 py-0.5 rounded font-mono">BEP20 / TRC20</span>
+                                            </div>
+                                        )}
+
+                                        {settings.egyptPhone && payMethod === 'egypt' ? (
+                                            <div className="space-y-2">
+                                                <div className="bg-red-950/20 border border-red-500/30 p-2.5 rounded-lg text-center">
+                                                    <span className="text-[11px] text-gray-300 block">المبلغ المطلوب تحويله بالجنيه المصري:</span>
+                                                    <span className="text-base font-black text-red-400">{Math.round(selectedBook.price * settings.egpRate)} جنيه مصري</span>
+                                                </div>
+                                                <div>
+                                                    <label className="text-gray-400 block mb-1 text-[11px]">رقم فودافون كاش / إنستاباي (اضغط للنسخ):</label>
+                                                    <div 
+                                                        onClick={() => copyText(settings.egyptPhone, "تم نسخ رقم التحويل المصري بنجاح!")}
+                                                        className="bg-black/60 p-2.5 rounded-lg border border-red-500/30 text-xs font-mono text-white cursor-pointer flex justify-between items-center"
+                                                    >
+                                                        <span dir="ltr">{settings.egyptPhone}</span>
+                                                        <span className="text-[9px] bg-red-600 text-white px-2 py-0.5 rounded">نسخ الرقم</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div>
+                                                <label className="text-gray-400 block mb-1 text-[11px]">عنوان محفظة USDT (اضغط للنسخ):</label>
+                                                <div 
+                                                    onClick={() => copyText(settings.walletAddress, "تم نسخ عنوان محفظة بايننس بنجاح!")}
+                                                    className="bg-black/60 p-2.5 rounded-lg border border-yellow-500/20 text-[10px] font-mono break-all text-yellow-300 cursor-pointer flex justify-between items-center"
+                                                >
+                                                    <span>{settings.walletAddress}</span>
+                                                    <span className="text-[9px] bg-yellow-500/20 text-yellow-400 px-1.5 py-0.5 rounded ml-1">نسخ</span>
+                                                </div>
+                                            </div>
+                                        )}
 
                                         <div>
-                                            <label className="text-gray-400 block mb-1 text-[11px]">رقم أو رمز العملية (TXID) بعد التحويل:</label>
+                                            <label className="text-gray-400 block mb-1 text-[11px]">
+                                                {settings.egyptPhone && payMethod === 'egypt' ? "رقم الهاتف المحوّل منه أو رقم العملية:" : "رقم أو رمز العملية (TXID) بعد التحويل:"}
+                                            </label>
                                             <input 
                                                 type="text" 
-                                                placeholder="الصق رقم العملية هنا..." 
+                                                placeholder="اكتب بيانات التأكيد هنا..." 
                                                 value={txidInput} 
                                                 onChange={e => setTxidInput(e.target.value)} 
                                                 className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white text-[11px]"
@@ -637,7 +1012,7 @@
 
                                         <button 
                                             onClick={handleQuickPay}
-                                            className="w-full py-2.5 bg-gradient-to-l from-yellow-600 to-yellow-500 text-black font-bold rounded-lg text-xs shadow-lg"
+                                            className="w-full py-2.5 bg-gradient-to-l from-gold-dark to-gold text-black font-bold rounded-lg text-xs shadow-lg"
                                         >
                                             تأكيد التحويل وفتح الكتاب للقراءة
                                         </button>
@@ -650,14 +1025,80 @@
                                         فتح وقراءة صفحات الكتاب
                                     </button>
                                 )}
+
+                                {/* قسم تقييم القراء والتعليقات (5 نجوم) */}
+                                <div className="bg-luxuryCard p-4 rounded-xl border border-luxuryBorder space-y-3 text-xs mt-4">
+                                    <h4 className="font-bold text-gold border-b border-luxuryBorder pb-2">
+                                        ⭐ آراء وتقييمات القراء ({reviews.filter(r => r.bookId === selectedBook.id).length})
+                                    </h4>
+
+                                    {/* نموذج إضافة تقييم */}
+                                    <form onSubmit={handleAddReview} className="space-y-2.5 bg-luxuryBg p-3 rounded-lg border border-luxuryBorder/60">
+                                        <div className="flex justify-between items-center">
+                                            <span className="text-gray-300 text-[11px]">تقييمك للكتاب:</span>
+                                            <div className="flex gap-1 text-base">
+                                                {[1, 2, 3, 4, 5].map(star => (
+                                                    <button
+                                                        type="button"
+                                                        key={star}
+                                                        onClick={() => setReviewRating(star)}
+                                                        className={star <= reviewRating ? "text-yellow-400" : "text-gray-600"}
+                                                    >
+                                                        ★
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                        <input 
+                                            type="text" 
+                                            placeholder="اسمك الكريم..." 
+                                            value={reviewAuthor} 
+                                            onChange={e => setReviewAuthor(e.target.value)} 
+                                            className="w-full bg-luxuryCard border border-luxuryBorder rounded-lg p-2 text-white text-[11px]"
+                                            required
+                                        />
+                                        <textarea 
+                                            rows="2" 
+                                            placeholder="اكتب رأيك أو مراجعتك حول الكتاب..." 
+                                            value={reviewComment} 
+                                            onChange={e => setReviewComment(e.target.value)} 
+                                            className="w-full bg-luxuryCard border border-luxuryBorder rounded-lg p-2 text-white text-[11px]"
+                                            required
+                                        ></textarea>
+                                        <button type="submit" className="w-full py-2 bg-gold/20 hover:bg-gold/30 text-gold border border-gold/40 font-bold rounded-lg text-[11px]">
+                                            نشر التقييم والتعليق
+                                        </button>
+                                    </form>
+
+                                    {/* قائمة التعليقات المنشورة */}
+                                    <div className="space-y-2 max-h-60 overflow-y-auto pt-1">
+                                        {reviews.filter(r => r.bookId === selectedBook.id).length === 0 ? (
+                                            <p className="text-center text-gray-500 text-[11px] py-2">كن أول من يقيّم ويعلّق على هذا الكتاب!</p>
+                                        ) : (
+                                            reviews.filter(r => r.bookId === selectedBook.id).map((r, i) => (
+                                                <div key={r.id || i} className="bg-luxuryBg p-2.5 rounded-lg border border-luxuryBorder space-y-1">
+                                                    <div className="flex justify-between items-center">
+                                                        <span className="font-bold text-white text-[11px]">{r.authorName}</span>
+                                                        <span className="text-yellow-400 text-[11px]">{"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)}</span>
+                                                    </div>
+                                                    <p className="text-gray-300 text-[11px] leading-relaxed">{r.comment}</p>
+                                                    <div className="flex justify-between items-center text-[9px] text-gray-500 pt-1">
+                                                        <span>{r.date}</span>
+                                                        {isUserAdmin && r.id && (
+                                                            <button onClick={() => handleDeleteReview(r.id)} className="text-red-400">حذف التعليق</button>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            ))
+                                        )}
+                                    </div>
+                                </div>
                             </div>
                         )}
 
-                        {/* 4. قارئ الكتاب المحمي مع علامة مائية */}
+                        {/* 4. قارئ الكتاب المحمي */}
                         {currentScreen === 'reader' && readerBook && (
                             <div className={`p-4 rounded-2xl min-h-[550px] flex flex-col justify-between border border-luxuryBorder relative overflow-hidden ${isNightMode ? 'bg-[#121212] text-gray-100' : 'bg-white text-gray-900'}`}>
-                                
-                                {/* علامة مائية خلفية ضد النسخ والسرقة */}
                                 <div className="absolute inset-0 pointer-events-none z-10 flex flex-wrap items-center justify-center opacity-[0.03] select-none">
                                     {Array(15).fill("WonderRead | محمي بحقوق الملكية").map((txt, i) => (
                                         <span key={i} className="text-xs font-bold text-red-500 rotate-12 m-8 whitespace-nowrap">{txt}</span>
@@ -689,70 +1130,164 @@
                             </div>
                         )}
 
-                        {/* 5. لوحة الإدارة الحصرية (التحكم بالكتب والمحفظة والمسودات) */}
-                        {isAdminMode && currentScreen === 'admin' && (
+                        {/* 5. لوحة الإدارة الحصرية */}
+                        {isUserAdmin && currentScreen === 'admin' && (
                             <div className="space-y-6">
                                 <div className="flex justify-between items-center">
                                     <h2 className="text-sm font-black text-gold">لوحة الإدارة والنشر الحصري</h2>
                                     <button onClick={() => setCurrentScreen('home')} className="text-xs text-gray-400">العودة للرئيسية</button>
                                 </div>
 
-                                {/* إعدادات وتحديث عنوان محفظة بايننس المباشر */}
-                                <form onSubmit={handleUpdateWallet} className="bg-luxuryCard p-4 rounded-xl border border-yellow-500/30 space-y-3 text-xs">
-                                    <h3 className="font-bold text-yellow-400 border-b border-luxuryBorder pb-2 flex items-center justify-between">
-                                        <span>⚙️ محفظة بايننس لاستلام الأرباح</span>
-                                        <span className="text-[10px] text-gray-400 font-normal">تحديث مباشر للمشترين</span>
+                                {/* جدول الإحصائيات الحية */}
+                                <div className="bg-luxuryCard p-4 rounded-xl border border-gold/30 space-y-3 text-xs">
+                                    <h3 className="font-bold text-gold border-b border-luxuryBorder pb-2">📊 جدول إحصائيات المكتبة المباشرة</h3>
+                                    <table className="w-full text-right border-collapse text-[11px]">
+                                        <thead>
+                                            <tr className="border-b border-luxuryBorder text-gray-400">
+                                                <th className="py-1.5">المؤشر</th>
+                                                <th className="py-1.5 text-left">القيمة الحالية</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-luxuryBorder/50">
+                                            <tr>
+                                                <td className="py-2 text-emerald-400 font-bold">🟢 الزوار المتواجدون الآن</td>
+                                                <td className="py-2 text-left font-black text-emerald-400">{onlineUsersCount} زائر</td>
+                                            </tr>
+                                            <tr>
+                                                <td className="py-2 text-gray-300">👁️ إجمالي زيارات المكتبة</td>
+                                                <td className="py-2 text-left font-bold text-white">{totalVisits} زيارة</td>
+                                            </tr>
+                                            <tr>
+                                                <td className="py-2 text-gray-300">📚 عدد الكتب المنشورة</td>
+                                                <td className="py-2 text-left font-bold text-white">{books.length} كتاب</td>
+                                            </tr>
+                                            <tr>
+                                                <td className="py-2 text-gray-300">⭐ إجمالي تقييمات القراء</td>
+                                                <td className="py-2 text-left font-bold text-yellow-400">{reviews.length} تقييم</td>
+                                            </tr>
+                                            <tr>
+                                                <td className="py-2 text-gray-300">💰 العمليات المالية المعلقة</td>
+                                                <td className="py-2 text-left font-bold text-gold">{payments.length} عملية ({totalUsdEarned.toFixed(2)} $)</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+
+                                {/* إدارة وتعيين المدراء (مدير ثاني وثالث عبر البريد الإلكتروني) */}
+                                <div className="bg-luxuryCard p-4 rounded-xl border border-blue-500/30 space-y-3 text-xs">
+                                    <h3 className="font-bold text-blue-400 border-b border-luxuryBorder pb-2">
+                                        🛡️ إدارة فريق المشرفين (تعيين مدير ثاني وثالث)
                                     </h3>
-                                    <div>
-                                        <label className="text-gray-300 block mb-1">عنوان محفظتك (USDT / BEP20 أو TRC20):</label>
+                                    <p className="text-[11px] text-gray-400">
+                                        أضف البريد الإلكتروني للمدير المساعد؛ بمجرد تسجيل دخوله من زر (دخول / حساب) بهذا البريد ستظهر له لوحة الإدارة تلقائياً.
+                                    </p>
+                                    <form onSubmit={handleAddAdminEmail} className="flex gap-2">
                                         <input 
-                                            type="text" 
-                                            value={walletInput} 
-                                            onChange={e => setWalletInput(e.target.value)} 
-                                            className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-yellow-300 font-mono text-[11px]" 
-                                            placeholder="الصق عنوان المحفظة هنا..."
-                                            required 
+                                            type="email" 
+                                            value={newAdminEmailInput} 
+                                            onChange={e => setNewAdminEmailInput(e.target.value)} 
+                                            placeholder="admin2@example.com" 
+                                            dir="ltr"
+                                            className="flex-grow bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white text-[11px] text-left"
+                                            required
                                         />
-                                    </div>
-                                    <button type="submit" className="w-full py-2 bg-gradient-to-l from-yellow-600 to-yellow-500 text-black font-bold rounded-lg shadow">
-                                        حفظ وتحديث عنوان المحفظة فوراً
-                                    </button>
-                                </form>
-
-                                {/* صندوق المسودات الواردة */}
-                                <div className="border border-gold/30 rounded-xl p-3 bg-luxuryCard space-y-3">
-                                    <h3 className="text-xs font-bold text-gold flex items-center justify-between">
-                                        <span>📥 صندوق المسودات والمقترحات الواردة ({proposals.length})</span>
-                                        <span className="text-[9px] text-gray-400">سري للمشرف فقط</span>
-                                    </h3>
-
-                                    {proposals.length === 0 ? (
-                                        <p className="text-[11px] text-gray-500 text-center py-2">لا توجد مسودات مقدمة حالياً.</p>
-                                    ) : (
-                                        proposals.map(p => (
-                                            <div key={p.id || Math.random()} className="bg-luxuryBg p-3 rounded-lg border border-luxuryBorder space-y-1.5 text-xs">
-                                                <div className="flex justify-between items-center">
-                                                    <span className="font-bold text-white">{p.title}</span>
-                                                    <span className="text-[9px] text-gray-500">{p.submittedAt}</span>
-                                                </div>
-                                                <p className="text-gold text-[11px]">المؤلف: {p.author} | التواصل: {p.contact}</p>
-                                                {p.note && <p className="text-gray-400 text-[10px]">{p.note}</p>}
-                                                <div className="flex justify-between items-center pt-2 border-t border-luxuryBorder/40">
-                                                    <a href={p.pdf_url} target="_blank" rel="noreferrer" className="text-[10px] text-blue-400 underline">
-                                                        فتح ملف المسودة ↗
-                                                    </a>
-                                                    <button onClick={() => handleDeleteProposal(p.id)} className="text-red-400 text-[10px]">
-                                                        حذف المسودة
-                                                    </button>
-                                                </div>
+                                        <button type="submit" className="px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg text-[11px]">
+                                            تعيين كمدير
+                                        </button>
+                                    </form>
+                                    <div className="space-y-1.5 pt-1">
+                                        {adminEmails.map(em => (
+                                            <div key={em} className="bg-luxuryBg p-2 rounded-lg border border-luxuryBorder flex justify-between items-center text-[11px]">
+                                                <span className="font-mono text-gray-200" dir="ltr">{em}</span>
+                                                {em.toLowerCase() === OWNER_EMAIL.toLowerCase() ? (
+                                                    <span className="text-[9px] text-gold bg-gold/10 px-2 py-0.5 rounded">المالك الأساسي</span>
+                                                ) : (
+                                                    <button onClick={() => handleRemoveAdminEmail(em)} className="text-red-400 text-[10px]">إزالة</button>
+                                                )}
                                             </div>
-                                        ))
+                                        ))}
+                                    </div>
+                                </div>
+
+                                {/* سجل الأرباح وتصفية المسحوبات */}
+                                <div className="bg-luxuryCard p-4 rounded-xl border border-emerald-500/30 space-y-3 text-xs">
+                                    <div className="flex justify-between items-center border-b border-luxuryBorder pb-2">
+                                        <span className="font-bold text-emerald-400">💰 سجل الأرباح المتاحة للسحب</span>
+                                        <span className="font-black text-sm text-white">{totalUsdEarned.toFixed(2)} $</span>
+                                    </div>
+
+                                    {payments.length === 0 ? (
+                                        <p className="text-[11px] text-gray-500 text-center py-2">لا توجد مبيعات معلقة للسحب حالياً.</p>
+                                    ) : (
+                                        <div className="space-y-2 max-h-40 overflow-y-auto">
+                                            {payments.map((p, idx) => (
+                                                <div key={p.id || idx} className="bg-luxuryBg p-2 rounded border border-luxuryBorder flex justify-between items-center text-[10px]">
+                                                    <div>
+                                                        <p className="font-bold text-white">{p.bookTitle} ({p.amountDisplay})</p>
+                                                        <p className="text-gray-400">{p.method} | تأكيد: {p.txid}</p>
+                                                    </div>
+                                                    <span className="text-gray-500">{p.date}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {payments.length > 0 && (
+                                        <button 
+                                            onClick={handleSettlePayouts}
+                                            className="w-full py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-[11px]"
+                                        >
+                                            تأكيد السحب إلى (شام كاش / بايننس) وتصفير الدورة
+                                        </button>
                                     )}
                                 </div>
 
-                                {/* نموذج نشر كتاب جديد (حصري لك) */}
+                                {/* إعدادات المحافظ وأرقام التواصل */}
+                                <form onSubmit={handleSaveSettings} className="bg-luxuryCard p-4 rounded-xl border border-yellow-500/30 space-y-3 text-xs">
+                                    <h3 className="font-bold text-yellow-400 border-b border-luxuryBorder pb-2">
+                                        ⚙️ إعدادات الاستلام والسحب وأرقام التواصل
+                                    </h3>
+                                    
+                                    <div>
+                                        <label className="text-gray-300 block mb-1">محفظة بايننس (USDT BEP20 / TRC20):</label>
+                                        <input type="text" value={settingsForm.walletAddress} onChange={e => setSettingsForm({...settingsForm, walletAddress: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-yellow-300 font-mono text-[11px]" required />
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <div>
+                                            <label className="text-gray-300 block mb-1">رقم مصري (اتركه فارغاً لإخفائه):</label>
+                                            <input type="text" value={settingsForm.egyptPhone} onChange={e => setSettingsForm({...settingsForm, egyptPhone: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white text-[11px]" placeholder="فودافون كاش / إنستاباي" />
+                                        </div>
+                                        <div>
+                                            <label className="text-gray-300 block mb-1">سعر صرف الدولار بالمصري:</label>
+                                            <input type="number" value={settingsForm.egpRate} onChange={e => setSettingsForm({...settingsForm, egpRate: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white text-[11px]" />
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <label className="text-gray-300 block mb-1">حساب شام كاش (مرجع السحب الشخصي):</label>
+                                        <input type="text" value={settingsForm.shamCashId} onChange={e => setSettingsForm({...settingsForm, shamCashId: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-emerald-300 text-[11px]" placeholder="رقم أو رمز حساب شام كاش..." />
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-luxuryBorder">
+                                        <div>
+                                            <label className="text-gold block mb-1">رقم التواصل 1 (لطلبات النشر):</label>
+                                            <input type="text" value={settingsForm.contactPhone1} onChange={e => setSettingsForm({...settingsForm, contactPhone1: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white text-[11px]" placeholder="+963..." />
+                                        </div>
+                                        <div>
+                                            <label className="text-gold block mb-1">رقم التواصل 2 (اختياري):</label>
+                                            <input type="text" value={settingsForm.contactPhone2} onChange={e => setSettingsForm({...settingsForm, contactPhone2: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white text-[11px]" placeholder="+963..." />
+                                        </div>
+                                    </div>
+
+                                    <button type="submit" className="w-full py-2.5 bg-gradient-to-l from-yellow-600 to-yellow-500 text-black font-bold rounded-lg shadow">
+                                        حفظ كافة الإعدادات فوراً
+                                    </button>
+                                </form>
+
+                                {/* نموذج نشر كتاب جديد */}
                                 <form onSubmit={handleAdminPublishBook} className="bg-luxuryCard p-4 rounded-xl border border-luxuryBorder space-y-3 text-xs">
-                                    <h3 className="font-bold text-white border-b border-luxuryBorder pb-2">نشر كتاب في المكتبة (حصري لك)</h3>
+                                    <h3 className="font-bold text-white border-b border-luxuryBorder pb-2">نشر كتاب في المكتبة (حصري للمدراء)</h3>
                                     <div>
                                         <label className="text-gray-300 block mb-1">عنوان الكتاب *</label>
                                         <input type="text" value={adminBook.title} onChange={e => setAdminBook({...adminBook, title: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white" placeholder="اسم الكتاب" required />
@@ -765,6 +1300,16 @@
                                         <div>
                                             <label className="text-gray-300 block mb-1">السعر ($) *</label>
                                             <input type="number" step="0.01" value={adminBook.price} onChange={e => setAdminBook({...adminBook, price: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white" placeholder="0 للمجاني" required />
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <div>
+                                            <label className="text-gray-300 block mb-1">دار النشر</label>
+                                            <input type="text" value={adminBook.publisher} onChange={e => setAdminBook({...adminBook, publisher: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white" placeholder="دار النشر / مستقل" />
+                                        </div>
+                                        <div>
+                                            <label className="text-gray-300 block mb-1">حقوق الملكية</label>
+                                            <input type="text" value={adminBook.rights} onChange={e => setAdminBook({...adminBook, rights: e.target.value})} className="w-full bg-luxuryBg border border-luxuryBorder rounded-lg p-2 text-white" placeholder="محفوظة / ملك عام" />
                                         </div>
                                     </div>
                                     <div>
@@ -780,7 +1325,7 @@
                                     </div>
                                     <div>
                                         <label className="text-gold font-bold block mb-1">رابط PDF المباشر</label>
-                                        <input type="url" placeholder="https://drive.google.com/..." value={adminBook.pdf_url} onChange={e => setAdminBook({...adminBook, pdf_url: e.target.value})} className="w-full bg-luxuryCard border border-luxuryBorder rounded-lg p-2 text-white text-[11px]" />
+                                        <input type="url" placeholder="https://..." value={adminBook.pdf_url} onChange={e => setAdminBook({...adminBook, pdf_url: e.target.value})} className="w-full bg-luxuryCard border border-luxuryBorder rounded-lg p-2 text-white text-[11px]" />
                                     </div>
                                     <div>
                                         <label className="text-gray-300 block mb-1">نبذة عن الكتاب</label>
@@ -822,7 +1367,7 @@
                                 />
                                 <div className="grid grid-cols-2 gap-3">
                                     {books.filter(b => (selectedCategory === 'الكل' || b.category === selectedCategory) && (b.title.includes(searchQuery) || b.author.includes(searchQuery))).map(b => (
-                                        <div key={b.id} onClick={() => { setSelectedBook(b); setIsUnlocked(false); setTxidInput(''); setCurrentScreen('details'); }} className="bg-luxuryCard border border-luxuryBorder rounded-xl p-2 cursor-pointer">
+                                        <div key={b.id} onClick={() => { setSelectedBook(b); setIsUnlocked(false); setTxidInput(''); setPayMethod(settings.egyptPhone ? 'egypt' : 'usdt'); setCurrentScreen('details'); }} className="bg-luxuryCard border border-luxuryBorder rounded-xl p-2 cursor-pointer">
                                             <img src={b.cover_image} className="aspect-[3/4] w-full object-cover rounded-lg mb-2" />
                                             <h4 className="text-xs font-bold truncate">{b.title}</h4>
                                             <span className="text-[10px] text-gold">{b.price === 0 ? "مجاني" : `${b.price} $`}</span>
@@ -838,7 +1383,8 @@
                     <nav className="fixed bottom-0 left-0 right-0 bg-[#0D0D0D]/95 border-t border-luxuryBorder py-2.5 px-6 flex justify-around items-center max-w-md mx-auto z-40 text-xs">
                         <button onClick={() => setCurrentScreen('home')} className={`font-bold ${currentScreen === 'home' ? 'text-gold' : 'text-gray-500'}`}>الرئيسية</button>
                         <button onClick={() => setCurrentScreen('library')} className={`font-bold ${currentScreen === 'library' ? 'text-gold' : 'text-gray-500'}`}>المكتبة</button>
-                        {isAdminMode && (
+                        <button onClick={() => setCurrentScreen('contact-publish')} className={`font-bold ${currentScreen === 'contact-publish' ? 'text-gold' : 'text-gray-500'}`}>انشر كتابك</button>
+                        {isUserAdmin && (
                             <button onClick={() => setCurrentScreen('admin')} className={`font-bold ${currentScreen === 'admin' ? 'text-gold' : 'text-gray-500'}`}>الإدارة</button>
                         )}
                     </nav>

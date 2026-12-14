@@ -81,10 +81,12 @@
         let auth = null;
         try {
             const firebaseConfig = {
-                apiKey: "AIzaSyB5y-QiubQ6X-Cu0orHAT58S1uGpglnxbc",
+                apiKey: "AIzaSyB5y-QiubQ6X-Cu0orhAT58S1uGpglnxbc",
                 authDomain: "wonderread-app-e760b.firebaseapp.com",
                 projectId: "wonderread-app-e760b",
-                storageBucket: "wonderread-app-e760b.firebasestorage.app"
+                storageBucket: "wonderread-app-e760b.firebasestorage.app",
+                messagingSenderId: "35763584302",
+                appId: "1:35763584302:web:d00d6b246bc3f848130ebf"
             };
             if (window.firebase && !firebase.apps.length) {
                 firebase.initializeApp(firebaseConfig);
@@ -98,7 +100,6 @@
         }
 
         const DEFAULT_WALLET = "0x71c2b5e1974780447385012586f189f7831fbe61";
-        // البريد الافتراضي للمالك الأساسي (يمكنك إضافة إيميلات أخرى من لوحة الإدارة)
         const OWNER_EMAIL = "mohamadmk31@gmail.com";
 
         const INITIAL_BOOKS = [
@@ -156,7 +157,6 @@
             const [adminEmails, setAdminEmails] = useState([OWNER_EMAIL]);
             const [newAdminEmailInput, setNewAdminEmailInput] = useState('');
 
-            // نموذج تسجيل الدخول بالبريد الإلكتروني
             const [authEmail, setAuthEmail] = useState('');
             const [authPassword, setAuthPassword] = useState('');
             const [isRegisterMode, setIsRegisterMode] = useState(false);
@@ -170,13 +170,11 @@
                 }
             });
 
-            // التعليقات والتقييمات
             const [reviews, setReviews] = useState([]);
             const [reviewAuthor, setReviewAuthor] = useState('');
             const [reviewRating, setReviewRating] = useState(5);
             const [reviewComment, setReviewComment] = useState('');
 
-            // الإحصائيات والزوار المتواجدون الآن
             const [onlineUsersCount, setOnlineUsersCount] = useState(1);
             const [totalVisits, setTotalVisits] = useState(1);
 
@@ -222,7 +220,6 @@
             const [adminCoverPreview, setAdminCoverPreview] = useState(null);
             const [isSubmitting, setIsSubmitting] = useState(false);
 
-            // التحقق من صلاحية الآدمن (عبر البريد الإلكتروني المسجل أو رابط الطوارئ)
             const isUserAdmin = urlAdminBypass || (currentUser && adminEmails.map(e => e.toLowerCase()).includes(currentUser.email.toLowerCase()));
 
             useEffect(() => {
@@ -231,7 +228,6 @@
                 return () => document.removeEventListener('contextmenu', handleContextMenu);
             }, []);
 
-            // مراقبة حالة تسجيل الدخول
             useEffect(() => {
                 if (auth) {
                     const unsubAuth = auth.onAuthStateChanged(user => {
@@ -244,13 +240,11 @@
                 }
             }, []);
 
-            // تتبع المتواجدين الآن وإجمالي الزيارات
             useEffect(() => {
                 if (!db) return;
                 const sessionId = sessionStorage.getItem('wr_session_id') || ('sess_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5));
                 sessionStorage.setItem('wr_session_id', sessionId);
 
-                // تسجيل زيارة جديدة مرة واحدة لكل جلسة
                 if (!sessionStorage.getItem('wr_counted')) {
                     sessionStorage.setItem('wr_counted', '1');
                     db.collection("analytics").doc("counters").set({
@@ -258,7 +252,6 @@
                     }, { merge: true }).catch(() => {});
                 }
 
-                // تحديث نبضة التواجد الحي كل 45 ثانية
                 const updatePresence = () => {
                     db.collection("presence").doc(sessionId).set({
                         lastSeen: Date.now()
@@ -267,7 +260,6 @@
                 updatePresence();
                 const interval = setInterval(updatePresence, 45000);
 
-                // الاستماع لعدد المتواجدين خلال آخر دقيقتين
                 const unsubPresence = db.collection("presence").onSnapshot(snap => {
                     const now = Date.now();
                     let active = 0;
@@ -292,11 +284,9 @@
                 };
             }, []);
 
-            // المزامنة السحابية للبيانات
             useEffect(() => {
                 if (db) {
                     try {
-                        // جلب قائمة المدراء المعتمدين
                         db.collection("settings").doc("admins").onSnapshot(doc => {
                             if (doc.exists && Array.isArray(doc.data().emails)) {
                                 const list = doc.data().emails;
@@ -305,7 +295,6 @@
                             }
                         }, () => {});
 
-                        // جلب الإعدادات المالية
                         db.collection("settings").doc("finance").onSnapshot(doc => {
                             if (doc.exists) {
                                 const data = doc.data();
@@ -323,7 +312,6 @@
                             }
                         }, () => {});
 
-                        // جلب الكتب
                         const unsubBooks = db.collection("books").onSnapshot(snapshot => {
                             if (!snapshot.empty) {
                                 const cloudData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
@@ -336,13 +324,11 @@
                             }
                         }, () => setIsCloudActive(false));
 
-                        // جلب التعليقات والتقييمات
                         const unsubReviews = db.collection("reviews").onSnapshot(snapshot => {
                             const revData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                             setReviews(revData);
                         }, () => {});
 
-                        // جلب المدفوعات
                         const unsubPayments = db.collection("payments").onSnapshot(snapshot => {
                             const payData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                             setPayments(payData);
@@ -355,7 +341,6 @@
                 }
             }, []);
 
-            // تسجيل الدخول أو إنشاء حساب
             const handleAuthSubmit = async (e) => {
                 e.preventDefault();
                 if (!auth) return alert("خدمة المصادقة غير متوفرة حالياً.");
@@ -391,7 +376,6 @@
                 }
             };
 
-            // إضافة مدير جديد عبر بريده الإلكتروني
             const handleAddAdminEmail = async (e) => {
                 e.preventDefault();
                 const emailToAdd = newAdminEmailInput.trim().toLowerCase();
@@ -423,7 +407,6 @@
                 }
             };
 
-            // إرسال تعليق وتقييم للكتاب
             const handleAddReview = async (e) => {
                 e.preventDefault();
                 if (!selectedBook) return;
@@ -466,7 +449,6 @@
                 }
             };
 
-            // حساب متوسط التقييم لكتاب معين
             const getBookAverageRating = (bookId) => {
                 const bookRevs = reviews.filter(r => r.bookId === bookId);
                 if (bookRevs.length === 0) return "5.0";
@@ -761,7 +743,7 @@
                             </div>
                         )}
 
-                        {/* شاشة تسجيل الدخول والحسابات (تُفعل صلاحية المدراء تلقائياً) */}
+                        {/* شاشة تسجيل الدخول والحسابات */}
                         {currentScreen === 'auth' && (
                             <div className="space-y-4">
                                 <div className="flex justify-between items-center">
@@ -925,7 +907,6 @@
                                     </p>
                                 </div>
 
-                                {/* بطاقة دار النشر وحقوق الملكية الفكرية */}
                                 <div className="bg-luxuryCard p-3 rounded-xl border border-gold/20 text-[11px] space-y-1.5">
                                     <div className="flex justify-between">
                                         <span className="text-gray-400">🏛️ دار النشر:</span>
@@ -942,7 +923,6 @@
                                     {selectedBook.description}
                                 </div>
 
-                                {/* بوابة الدفع الذكية */}
                                 {selectedBook.price > 0 && !isUnlocked ? (
                                     <div className="bg-gradient-to-br from-luxuryCard to-black border border-yellow-500/30 rounded-xl p-3.5 space-y-3 text-xs">
                                         {settings.egyptPhone ? (
@@ -1032,7 +1012,6 @@
                                         ⭐ آراء وتقييمات القراء ({reviews.filter(r => r.bookId === selectedBook.id).length})
                                     </h4>
 
-                                    {/* نموذج إضافة تقييم */}
                                     <form onSubmit={handleAddReview} className="space-y-2.5 bg-luxuryBg p-3 rounded-lg border border-luxuryBorder/60">
                                         <div className="flex justify-between items-center">
                                             <span className="text-gray-300 text-[11px]">تقييمك للكتاب:</span>
@@ -1070,7 +1049,6 @@
                                         </button>
                                     </form>
 
-                                    {/* قائمة التعليقات المنشورة */}
                                     <div className="space-y-2 max-h-60 overflow-y-auto pt-1">
                                         {reviews.filter(r => r.bookId === selectedBook.id).length === 0 ? (
                                             <p className="text-center text-gray-500 text-[11px] py-2">كن أول من يقيّم ويعلّق على هذا الكتاب!</p>
@@ -1173,7 +1151,7 @@
                                     </table>
                                 </div>
 
-                                {/* إدارة وتعيين المدراء (مدير ثاني وثالث عبر البريد الإلكتروني) */}
+                                {/* إدارة وتعيين المدراء */}
                                 <div className="bg-luxuryCard p-4 rounded-xl border border-blue-500/30 space-y-3 text-xs">
                                     <h3 className="font-bold text-blue-400 border-b border-luxuryBorder pb-2">
                                         🛡️ إدارة فريق المشرفين (تعيين مدير ثاني وثالث)
